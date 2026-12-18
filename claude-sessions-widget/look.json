@@ -1,0 +1,56 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "how many Claude Code sessions are working right now (Mac + cloud), how many wait for me, names of active sessions with state and where they run, refresh",
+  "asked": "like the counter in the MacBook notch",
+  "theme": false,
+  "build": "rates",
+  "things": ["MacBook notch", "status LED", "terminal prompt", "spinning asterisk", "process list", "tab with a dot"],
+  "ideas": [
+    {
+      "name": "Notch pill",
+      "body": "a black capsule at the top like the Mac notch, a coral dot and the count inside it; rows below on a plain ground",
+      "holds": "the capsule holds the working count and a pulsing dot; a small second chip shows how many wait",
+      "detail": "no camera, no gloss, no bezel",
+      "own": false,
+      "ground": "#FFFFFF #0B0B0C #E8704A #6B6B70; dark #141416",
+      "type": "rounded",
+      "rows": "coral dot or amber ring, folder name, Mac or cloud and minutes at the right",
+      "fit": 5
+    },
+    {
+      "name": "Terminal",
+      "body": "near-black ground, monospaced lines like a prompt, a block cursor after the count",
+      "holds": "the first line is the count, next lines are sessions",
+      "detail": "no window chrome",
+      "own": false,
+      "ground": "#101112 #E8E6E1 #F08A5D #7A7D80; dark same",
+      "type": "default",
+      "rows": "> name  state  time",
+      "fit": 3
+    },
+    {
+      "name": "Status lights",
+      "body": "a row of round lights, one per session, lit coral when working, hollow amber when waiting",
+      "holds": "count of lit lights is the working count; the number stands beside",
+      "detail": "no LED glow",
+      "own": false,
+      "ground": "#F4F5F7 #1D1F24 #E8704A #C98A1B; dark #15171B",
+      "type": "rounded",
+      "rows": "light, name, state",
+      "fit": 4
+    },
+    {
+      "name": "Plain count",
+      "body": "white card, a big ink number, gray labels, one coral accent for working",
+      "holds": "big number is working, gray line is waiting, list below",
+      "detail": "nothing else",
+      "own": false,
+      "ground": "#FFFFFF #1C1C1E #E8704A #8E8E93; dark #1C1C1E",
+      "type": "default",
+      "rows": "dot, name, meta",
+      "fit": 4,
+      "calm": true
+    }
+  ]
+}
