@@ -25,13 +25,14 @@ const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10;
 const where = s => (s.source === "cloud" ? "облако" : "Мак");
 const ago = (from, now) => { const m = Math.floor((now - Date.parse(from)) / 60000); if (!(m >= 1)) return "только что"; if (m < 60) return m + " мин"; const h = Math.floor(m / 60); return h + " ч" + (m % 60 ? " " + (m % 60) + " мин" : ""); };
 
-// Что видит виджет: число в работе, сколько ждут, кто где. Ждущие вас — первыми.
+// Что видит виджет: ждущие вас, потом работающие, потом завершённые (новые выше).
+const ORDER = { waiting: 0, working: 1, done: 2 };
 const view = ctx => {
   const st = ctx.state, list = Array.isArray(st.sessions) ? st.sessions : [];
-  const rows = list.filter(s => s && (s.state === "working" || s.state === "waiting"))
-    .sort((a, b) => (a.state === b.state ? Date.parse(a.since) - Date.parse(b.since) : a.state === "waiting" ? -1 : 1));
-  const working = rows.filter(s => s.state === "working").length, waiting = rows.length - working;
-  return { has: !!st.at, rows, working, waiting,
+  const rows = list.filter(s => s && s.state in ORDER)
+    .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.state === "done" ? Date.parse(b.since) - Date.parse(a.since) : Date.parse(a.since) - Date.parse(b.since)));
+  const working = rows.filter(s => s.state === "working").length, waiting = rows.filter(s => s.state === "waiting").length;
+  return { has: !!st.at, rows, working, waiting, done: rows.length - working - waiting,
     linked: !!(st.mac?.connected || st.cloud?.connected), old: !!st.at && ctx.now - Date.parse(st.at) > 2 * REFRESH * 60000 };
 };
 
@@ -53,21 +54,29 @@ const statusText = (v, ctx, font) => v.old
 const short = (from, now) => { const m = Math.floor((now - Date.parse(from)) / 60000); return !(m >= 1) ? "< 1 мин" : m < 60 ? m + " мин" : Math.floor(m / 60) + " ч " + (m % 60) + " м"; };
 const mark = s => s.state === "waiting"
   ? Icon("bell", { font: 17, style: "fill", color: accent, width: 20, label: "Ждёт вас" })
-  : Circle({ fill: accent, width: 10, height: 10, padding: { horizontal: 5 }, label: "Работает" });
-// kind: "name" — только имя в 2 строки (маленький); "two" — имя и строка «где · сколько»; "wide" — и время в своей колонке справа.
-const row = (s, ctx, h, font, kind) => HStack({ spacing: 8, height: h, maxWidth: "infinity" },
-  mark(s),
-  kind === "name"
-    ? t(s.name || "Без папки", font, "semibold", { ...LEFT, lineLimit: 2 })
-    : VStack({ align: "leading", spacing: font > 13 ? 6 : 4, ...LEFT },
-      t(s.name || "Без папки", font, "semibold", LEFT),
-      second(kind === "wide" ? (s.state === "waiting" ? "ждёт вас · " : "работает · ") + where(s)
-        : s.state === "waiting" ? "ждёт вас · " + where(s) : where(s) + " · " + ago(s.since, ctx.now), font, LEFT)),
-  kind === "wide" ? t(short(s.since, ctx.now), font, "semibold", { monospacedDigit: true, width: font * 5, frameAlign: "trailing" }) : null);
+  : s.state === "done"
+    ? Icon("check", { font: 17, weight: "bold", color: S.gray, width: 20, label: "Завершена" })
+    : Circle({ fill: accent, width: 10, height: 10, padding: { horizontal: 5 }, label: "Работает" });
+const clock = (iso, now) => { const d = new Date(Date.parse(iso)); return now - d.getTime() > 20 * 3600e3 ? "вчера" : String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+const word = s => (s.state === "waiting" ? "ждёт вас" : s.state === "done" ? "готово" : "работает");
+// kind: "name" — только название в 2 строки (маленький); "two" — название в 2 строки и стрелка, если сессию можно открыть;
+// "wide" — справа ещё колонка: время и где идёт сессия.
+// Строка — ссылка на саму сессию, если у неё есть адрес на claude.ai (облако, Remote Control).
+const row = (s, ctx, h, font, kind) => {
+  const off = s.state === "done" ? { color: S.gray } : {};
+  const body = HStack({ spacing: 8, height: h, maxWidth: "infinity" },
+    mark(s),
+    t(s.name || "Без названия", font, "semibold", { ...LEFT, lineLimit: 2, ...off }),
+    kind === "wide" ? VStack({ align: "trailing", spacing: font > 13 ? 8 : 6, width: font * 4.4 },
+      t(s.state === "done" ? clock(s.since, ctx.now) : short(s.since, ctx.now), font, "semibold", { monospacedDigit: true, ...off }),
+      second(where(s), font)) : null,
+    kind === "name" ? null : Icon("caret-right", { font: 17, weight: "bold", color: S.gray, width: 20, label: "Открыть", hidden: !s.url }));
+  return s.url ? Link(s.url, body) : body;
+};
 
 const quiet = (v, font) => VStack({ spacing: 8, ...FULL },
   Icon("moon-stars", { font: 28, style: "duotone", color: S.ink, fill: accent }),
-  second(v.has ? (v.linked ? "Ни одна сессия не работает" : "Мак и облако не подключены") : "Загружаю сессии", font, { textAlign: "center", lineLimit: 2 }));
+  second(v.has ? (v.linked ? "Сессий пока нет" : "Мак и облако не подключены") : "Загружаю сессии", font, { textAlign: "center", lineLimit: 2 }));
 
 // Список всех активных сессий: листается страницами, кнопки страниц рисует iPhone.
 // С заголовком title — шапка списка «Сессии» и кнопка обновления в её правом углу.
@@ -91,7 +100,7 @@ const head = (v, ctx, w, withRefresh = true) => VStack({ align: "leading", spaci
     lights(v, 6, Math.min(w - 170, 132), 18)));
 
 const sourceBox = (name, icon, part, rows, now) => {
-  const w = rows.filter(s => s.state === "working").length, q = rows.length - w;
+  const w = rows.filter(s => s.state === "working").length, q = rows.filter(s => s.state === "waiting").length;
   const seen = part?.lastEvent ? ago(part.lastEvent, now) : null;
   return S.box({ maxWidth: "infinity", height: 88, cornerRadius: "concentric" },
     HStack({ spacing: 6 }, Icon(icon, { font: 17, color: accent }), t(name, 15, "semibold")),
@@ -120,32 +129,37 @@ widget = {
     ctx.state.cloud = part(d.cloud);
     ctx.state.sessions = (Array.isArray(d.sessions) ? d.sessions : []).slice(0, 30).map(s => ({
       name: String(s?.name ?? "").slice(0, 60), source: s?.source === "cloud" ? "cloud" : "mac",
-      state: s?.state === "waiting" ? "waiting" : "working", since: typeof s?.since === "string" ? s.since : d.at,
+      state: s?.state === "waiting" || s?.state === "done" ? s.state : "working", since: typeof s?.since === "string" ? s.since : d.at,
+      url: typeof s?.url === "string" && /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+$/.test(s.url) ? s.url : null,
     }));
   },
   actions: { async refresh(ctx) { await widget.load(ctx); } },
   leftOut: { small: ["refresh"] },
   render(ctx) {
     const v = view(ctx), f = ctx.family, W = ctx.width, H = ctx.height, col = { ...root, align: "leading", spacing: 0 };
+    // Маленький: только число в работе и одна строка — сколько ждут вас и сколько готово.
     if (f === "small") return VStack(col,
       t("Claude Code", 15, "semibold"),
-      HStack({ spacing: 6, align: "baseline", height: 34 }, number(v, 28), second("в работе", 13, { fixedSize: true })),
-      VStack({ ...FULL, padding: { top: 6 } }, sessions(v, ctx, fit(H - 40 - 18 - 34 - 6 - 24, 40), 13, "name")));
+      Spacer({ minLength: 0 }),
+      number(v, 48),
+      second("в работе", 15),
+      Spacer({ minLength: 0 }),
+      t(!v.has ? "загрузка" : v.waiting ? v.waiting + " " + plural(v.waiting, "ждёт", "ждут", "ждут") + " вас" : v.done ? v.done + " готово" : status(v), 15, "semibold", { color: v.waiting ? accent : S.gray, minScale: 0.6 }));
     if (f === "medium") return HStack({ ...root, align: "top", spacing: 16 },
       VStack({ align: "leading", spacing: 0, width: 100, maxHeight: "infinity" },
         second("Claude Code", 15),
         HStack({ spacing: 6, align: "baseline", height: 34 }, number(v, 28), second("в работе", 15, { fixedSize: true })),
         VStack({ align: "leading", padding: { top: 6 } }, statusText(v, ctx, 15)),
         Spacer({ minLength: 0 }),
-        lights(v, 5, 80, 14)),
-      VStack({ ...FULL }, sessions(v, ctx, fit(H - 40 - 32, 45), 13, "two", "Сессии")));
+        refresh({ frameAlign: "leading", width: 32, offset: { x: 0, y: 4 } })),
+      VStack({ ...FULL }, sessions(v, ctx, fit(H - 40 - 24, 45), 13, "two")));
     if (f === "extraWide") return HStack({ ...root, align: "top", spacing: 32 },
       VStack({ align: "leading", spacing: 16, ...FULL }, head(v, ctx, (W - 72) / 2, false), Spacer({ minLength: 0 }), sources(v, ctx)),
-      VStack({ ...FULL }, sessions(v, ctx, fit(H - 40 - 32 - 24, 56), 15, "wide", "Сессии")));
+      VStack({ ...FULL }, sessions(v, ctx, fit(H - 40 - 32, 56), 15, "wide", "Сессии")));
     const xl = f === "extraLarge", room = H - 40 - 90 - 12 - (xl ? 88 + 16 : 0) - 24;
     return VStack(col,
       head(v, ctx, W - 40),
-      VStack({ ...FULL, padding: { top: 12 } }, sessions(v, ctx, fit(room, xl ? 56 : 48), xl ? 15 : 13, "wide")),
+      VStack({ ...FULL, padding: { top: 12 } }, sessions(v, ctx, fit(room, 56), xl ? 15 : 13, "wide")),
       xl ? VStack({ maxWidth: "infinity", padding: { top: 16 } }, sources(v, ctx)) : null);
   },
   extraWide: ctx => widget.render(ctx),

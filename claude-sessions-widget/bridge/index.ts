@@ -30,15 +30,18 @@ async function summary() {
   await db.from("claude_bridge_sessions").delete()
     .lt("updated_at", new Date(now - DROP_AFTER_H * 3600e3).toISOString());
   const { data: rows, error } = await db.from("claude_bridge_sessions")
-    .select("source,folder,state,state_since,updated_at").order("state_since", { ascending: true });
+    .select("source,folder,title,url,state,state_since,updated_at").order("state_since", { ascending: true });
   if (error) throw error;
   const { data: keys } = await db.from("claude_bridge_keys").select("source,last_event_at");
   const list = (rows ?? []).map((r) => {
     let state = r.state;
-    if (state === "working" && now - Date.parse(r.updated_at) > STALE_WORKING_MIN * 60e3) state = "idle";
-    return { name: r.folder || "Без папки", source: r.source, state, since: r.state_since };
+    // «Работает» без вестей дольше 15 минут — её остановили (Esc не шлёт сигнала): считаем завершённой.
+    let since = r.state_since;
+    if (state === "working" && now - Date.parse(r.updated_at) > STALE_WORKING_MIN * 60e3) { state = "done"; since = r.updated_at; }
+    return { name: r.title || r.folder || "Без папки", folder: r.folder ?? "", source: r.source, state, since, url: r.url ?? null };
   });
-  const active = list.filter((s) => s.state !== "idle");
+  const active = list.filter((s) => s.state === "working" || s.state === "waiting");
+  const done = list.filter((s) => s.state === "done").sort((a, b) => Date.parse(b.since) - Date.parse(a.since)).slice(0, 15);
   const part = (src: string) => {
     const k = (keys ?? []).find((x) => x.source === src);
     const a = active.filter((s) => s.source === src);
@@ -54,14 +57,19 @@ async function summary() {
     at: new Date(now).toISOString(),
     working: active.filter((s) => s.state === "working").length,
     waiting: active.filter((s) => s.state === "waiting").length,
+    done: done.length,
     mac: part("mac"),
     cloud: part("cloud"),
-    sessions: active.slice(0, 30),
+    // Сначала ждущие вас, потом работающие, потом завершённые (новые выше).
+    sessions: [...active.filter((s) => s.state === "waiting"), ...active.filter((s) => s.state === "working"), ...done].slice(0, 40),
   };
 }
 
 async function event(req: Request) {
-  const key = req.headers.get("x-bridge-key") ?? "";
+  // Ключ — в x-bridge-key (Мак) или в Authorization: Bearer (так его подставляет прокси облака).
+  const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const xk = req.headers.get("x-bridge-key") ?? "";
+  const key = xk.length >= 24 ? xk : bearer;
   if (key.length < 24) return json({ error: "no key" }, 401);
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return json({ error: "bad body" }, 400); }
@@ -80,21 +88,31 @@ async function event(req: Request) {
 
   const sid = String(b.session ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
   const state = String(b.state ?? "");
-  if (!sid || !["working", "waiting", "idle", "end"].includes(state)) return json({ error: "bad event" }, 400);
+  if (!sid || !["working", "waiting", "idle", "done", "end"].includes(state)) return json({ error: "bad event" }, 400);
   // Приложение Claude на Маке раз в 5 минут само вызывает служебный инструмент
   // в каждой открытой сессии. Это не работа сессии — пропускаем.
   if (String(b.ev ?? "").includes(":mcp__ccd_session_mgmt__")) return json({ ok: true, ignored: true });
+  const { data: prev } = await db.from("claude_bridge_sessions").select("state").eq("session_id", sid).maybeSingle();
   if (state === "end") {
-    await db.from("claude_bridge_sessions").delete().eq("session_id", sid);
+    // Закрытую сессию, которая что-то сделала, оставляем в «завершённых»; пустую — убираем.
+    if (prev && prev.state !== "done") {
+      if (prev.state === "working") await db.from("claude_bridge_sessions").update({ state: "done", state_since: nowIso, updated_at: nowIso }).eq("session_id", sid);
+      else await db.from("claude_bridge_sessions").delete().eq("session_id", sid);
+    }
     return json({ ok: true });
   }
   const folder = String(b.folder ?? "").replace(/[\u0000-\u001f]/g, "").slice(0, 60);
-  const { data: prev } = await db.from("claude_bridge_sessions").select("state").eq("session_id", sid).maybeSingle();
+  const title = String(b.title ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80);
+  // Облачная (или подключённая через Remote Control) сессия знает свой номер на claude.ai — из него ссылка.
+  const remote = String(b.remote ?? "").match(/^(?:cse_|session_)([A-Za-z0-9]{10,40})$/);
   const row: Record<string, string> = { session_id: sid, source, state, updated_at: nowIso };
   if (folder) row.folder = folder;
+  if (title) row.title = title;
+  if (remote) row.url = "https://claude.ai/code/session_" + remote[1];
   const ev = String(b.ev ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
   if (ev) row.last_event = ev;
-  if (!prev || prev.state !== state) row.state_since = nowIso;
+  if (state === "idle" && prev?.state === "done") row.state = "done";
+  else if (!prev || prev.state !== state) row.state_since = nowIso;
   const { error } = await db.from("claude_bridge_sessions").upsert(row, { onConflict: "session_id" });
   if (error) return json({ error: error.message }, 500);
   return json({ ok: true });
@@ -112,7 +130,8 @@ SID=$(field session_id | tr -cd 'A-Za-z0-9-')
 EV=$(field hook_event_name)
 case "$EV" in
   UserPromptSubmit|PreToolUse|PostToolUse) STATE=working ;;
-  SessionStart|Stop) STATE=idle ;;
+  SessionStart) STATE=idle ;;
+  Stop) STATE=done ;;
   SessionEnd) STATE=end ;;
   Notification)
     T=$(field notification_type)
@@ -121,7 +140,10 @@ case "$EV" in
     else exit 0; fi ;;
   *) exit 0 ;;
 esac
-case "$(field tool_name)" in mcp__ccd_session_mgmt__*) exit 0 ;; esac
+case "$(field tool_name)" in
+  mcp__ccd_session_mgmt__*) exit 0 ;;
+  AskUserQuestion|ExitPlanMode) [ "$EV" = PreToolUse ] && STATE=waiting ;;
+esac
 T="$TMPDIR"; [ -z "$T" ] && T=/tmp
 STAMP="$T/claude-bridge-$SID"
 NOW=$(date +%s)
@@ -132,8 +154,13 @@ fi
 if [ "$STATE" = end ]; then rm -f "$STAMP"; else echo "$STATE $NOW" > "$STAMP"; fi
 NAME=$(basename "$(field cwd)")
 EV="$EV:$(field tool_name | tr -cd 'A-Za-z0-9_.-')"
+# Название сессии — последнее из её журнала (своё или придуманное Claude); кавычки и \ убираем.
+TP=$(field transcript_path)
+TITLE=""
+[ -f "$TP" ] && TITLE=$(grep -a -o '"\(customTitle\|aiTitle\)":"[^"]*"' "$TP" | tail -1 | sed 's/^"[a-zA-Z]*":"//; s/"$//' | tr -d '\\"')
+RID=$(printf '%s' "$CLAUDE_CODE_REMOTE_SESSION_ID" | tr -cd 'A-Za-z0-9_')
 curl -s -m 4 -X POST -H "content-type: application/json" -H "x-bridge-key: $KEY" \
-  --data "{\"session\":\"$SID\",\"state\":\"$STATE\",\"folder\":\"$NAME\",\"ev\":\"$EV\"}" "$URL" >/dev/null 2>&1
+  --data "{\"session\":\"$SID\",\"state\":\"$STATE\",\"folder\":\"$NAME\",\"title\":\"$TITLE\",\"remote\":\"$RID\",\"ev\":\"$EV\"}" "$URL" >/dev/null 2>&1
 exit 0
 `;
 

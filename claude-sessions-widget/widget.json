@@ -1,20 +1,30 @@
-{"skill": "ac03dee0.0551d92d", "harness": "1.1", 
-  "name": "Сессии Claude Code",
-  "prompt": "Виджет для iPhone, который показывает, сколько сессий Claude Code сейчас активно работает — как счётчик в Notch на MacBook. Считает и сессии на Маке, и облачные; показывает числа и названия сессий. Обновляться как можно чаще: «чтобы раз в минуту обновлялся».",
-  "look": {
-    "level": 3,
-    "style": "Status lights",
-    "idea": "How many Claude Code sessions work right now",
-    "hero": "the count of working sessions beside a row of lights, one per session",
-    "archetype": "number",
-    "palette": "light pink ground, deep berry accent",
-    "type": "rounded, number 48"
-  },
-  "hosts": ["rezoyydjugoravsdzlgg.supabase.co"],
-  "location": false,
-  "settings": [],
-  "connector": null,
-  "updates": [
-    { "kind": "poll", "origin": "asked", "words": "чтобы раз в минуту обновлялся", "minutes": 5, "wanted": 1 }
-  ]
+{
+ "skill": "ac03dee0.4ae0c4a1",
+ "harness": "1.1",
+ "name": "Сессии Claude Code",
+ "prompt": "Виджет для iPhone, который показывает, сколько сессий Claude Code сейчас активно работает — как счётчик в Notch на MacBook. Считает и сессии на Маке, и облачные; показывает числа и названия сессий. Обновляться как можно чаще: «чтобы раз в минуту обновлялся». Списки: ждущие ответа, активные и завершённые сессии; вместо папки — название сессии; нажатие на сессию открывает её.",
+ "look": {
+  "level": 3,
+  "style": "Status lights",
+  "idea": "How many Claude Code sessions work right now",
+  "hero": "the count of working sessions beside a row of lights, one per session",
+  "archetype": "number",
+  "palette": "light pink ground, deep berry accent",
+  "type": "rounded, number 48"
+ },
+ "hosts": [
+  "rezoyydjugoravsdzlgg.supabase.co"
+ ],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "updates": [
+  {
+   "kind": "poll",
+   "origin": "asked",
+   "words": "чтобы раз в минуту обновлялся",
+   "minutes": 5,
+   "wanted": 1
+  }
+ ]
 }
