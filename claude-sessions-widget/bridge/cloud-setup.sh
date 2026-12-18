@@ -10,7 +10,7 @@ field() { printf '%s' "$BODY" | grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*
 SID=$(field session_id | tr -cd 'A-Za-z0-9_-')
 [ -z "$SID" ] && exit 0
 case "$(field hook_event_name)" in
-  UserPromptSubmit|PostToolUse) STATE=working ;;
+  UserPromptSubmit|PreToolUse|PostToolUse) STATE=working ;;
   SessionStart|Stop) STATE=idle ;;
   SessionEnd) STATE=end ;;
   Notification)
@@ -27,7 +27,7 @@ fi
 if [ "$STATE" = end ]; then rm -f "$STAMP"; else echo "$STATE $NOW" > "$STAMP"; fi
 NAME=$(basename "$(field cwd)")
 DATA="{\"source\":\"cloud\",\"session\":\"$SID\",\"state\":\"$STATE\",\"folder\":\"$NAME\"}"
-( curl -s -m 5 -X POST -H "content-type: application/json" -H "x-bridge-key: proxy" --data "$DATA" "$URL" >/dev/null 2>&1 & )
+curl -s -m 4 -X POST -H "content-type: application/json" -H "x-bridge-key: proxy" --data "$DATA" "$URL" >/dev/null 2>&1
 exit 0
 HOOK
 chmod +x "$HOME/.claude/session-bridge.sh"
@@ -37,7 +37,7 @@ const cmd = "\"" + process.env.HOME + "/.claude/session-bridge.sh\"";
 let s = {};
 if (fs.existsSync(p)) { try { s = JSON.parse(fs.readFileSync(p, "utf8")); } catch (e) { console.log("settings.json is not JSON, hook not added"); process.exit(0); } }
 s.hooks = s.hooks || {};
-for (const ev of ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SessionEnd"]) {
+for (const ev of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"]) {
   const list = (s.hooks[ev] = s.hooks[ev] || []);
   if (!list.some(g => (g.hooks || []).some(h => h.command === cmd))) list.push({ hooks: [{ type: "command", command: cmd, timeout: 10 }] });
 }

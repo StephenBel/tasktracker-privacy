@@ -5,7 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SELF = "https://rezoyydjugoravsdzlgg.supabase.co/functions/v1/claude-sessions";
-const STALE_WORKING_MIN = 30; // «работает» без вестей дольше — считаем остановившейся
+const STALE_WORKING_MIN = 15; // «работает» без вестей дольше — считаем остановившейся
 const DROP_AFTER_H = 12; // забытые строки (Мак уснул, сессию убили) — удаляем
 
 const db = createClient(
@@ -89,6 +89,8 @@ async function event(req: Request) {
   const { data: prev } = await db.from("claude_bridge_sessions").select("state").eq("session_id", sid).maybeSingle();
   const row: Record<string, string> = { session_id: sid, source, state, updated_at: nowIso };
   if (folder) row.folder = folder;
+  const ev = String(b.ev ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
+  if (ev) row.last_event = ev;
   if (!prev || prev.state !== state) row.state_since = nowIso;
   const { error } = await db.from("claude_bridge_sessions").upsert(row, { onConflict: "session_id" });
   if (error) return json({ error: error.message }, 500);
@@ -104,8 +106,9 @@ BODY=$(cat | tr -d '\n')
 field() { printf '%s' "$BODY" | grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -1 | sed 's/^[^:]*:[[:space:]]*"//; s/"$//'; }
 SID=$(field session_id | tr -cd 'A-Za-z0-9-')
 [ -z "$SID" ] && exit 0
-case "$(field hook_event_name)" in
-  UserPromptSubmit|PostToolUse) STATE=working ;;
+EV=$(field hook_event_name)
+case "$EV" in
+  UserPromptSubmit|PreToolUse|PostToolUse) STATE=working ;;
   SessionStart|Stop) STATE=idle ;;
   SessionEnd) STATE=end ;;
   Notification)
@@ -124,8 +127,9 @@ if [ "$STATE" = working ] && [ -f "$STAMP" ]; then
 fi
 if [ "$STATE" = end ]; then rm -f "$STAMP"; else echo "$STATE $NOW" > "$STAMP"; fi
 NAME=$(basename "$(field cwd)")
-( curl -s -m 5 -X POST -H "content-type: application/json" -H "x-bridge-key: $KEY" \
-  --data "{\"session\":\"$SID\",\"state\":\"$STATE\",\"folder\":\"$NAME\"}" "$URL" >/dev/null 2>&1 & )
+EV="$EV:$(field tool_name | tr -cd 'A-Za-z0-9_.-')"
+curl -s -m 4 -X POST -H "content-type: application/json" -H "x-bridge-key: $KEY" \
+  --data "{\"session\":\"$SID\",\"state\":\"$STATE\",\"folder\":\"$NAME\",\"ev\":\"$EV\"}" "$URL" >/dev/null 2>&1
 exit 0
 `;
 
@@ -153,7 +157,7 @@ if ($.NSFileManager.defaultManager.fileExistsAtPath(p)) {
   if (txt && txt.trim()) s = JSON.parse(txt);
 }
 if (!s.hooks) s.hooks = {};
-['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'].forEach(function (ev) {
+['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'].forEach(function (ev) {
   var list = s.hooks[ev] || (s.hooks[ev] = []);
   var has = list.some(function (g) { return (g.hooks || []).some(function (h) { return h.command === cmd; }); });
   if (!has) list.push({ hooks: [{ type: 'command', command: cmd, timeout: 10 }] });
