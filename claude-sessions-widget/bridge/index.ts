@@ -81,6 +81,9 @@ async function event(req: Request) {
   const sid = String(b.session ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
   const state = String(b.state ?? "");
   if (!sid || !["working", "waiting", "idle", "end"].includes(state)) return json({ error: "bad event" }, 400);
+  // Приложение Claude на Маке раз в 5 минут само вызывает служебный инструмент
+  // в каждой открытой сессии. Это не работа сессии — пропускаем.
+  if (String(b.ev ?? "").includes(":mcp__ccd_session_mgmt__")) return json({ ok: true, ignored: true });
   if (state === "end") {
     await db.from("claude_bridge_sessions").delete().eq("session_id", sid);
     return json({ ok: true });
@@ -118,6 +121,7 @@ case "$EV" in
     else exit 0; fi ;;
   *) exit 0 ;;
 esac
+case "$(field tool_name)" in mcp__ccd_session_mgmt__*) exit 0 ;; esac
 T="$TMPDIR"; [ -z "$T" ] && T=/tmp
 STAMP="$T/claude-bridge-$SID"
 NOW=$(date +%s)
